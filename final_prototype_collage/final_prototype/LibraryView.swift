@@ -216,7 +216,8 @@ struct ShelfView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 14) {
                     ForEach(items) { g in
                         NavigationLink(value: Route.glyph(g.persistentModelID)) {
-                            GlyphCard(glyph: g, showVector: false, caption: g.character)
+                            // colours come from the vector, so show the vector (the crop if there isn't one)
+                            GlyphCard(glyph: g, showVector: true, caption: g.character)
                         }
                         .buttonStyle(.plain)
                     }

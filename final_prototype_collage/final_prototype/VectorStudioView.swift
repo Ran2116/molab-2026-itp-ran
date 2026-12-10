@@ -192,14 +192,22 @@ struct VectorEditorView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button(saveLabel) { save() }
-                    .font(.ui(15, .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
-                    .background(Mist.ink, in: Capsule())
-                    .opacity(shape == nil ? 0.4 : 1)
-                    .disabled(shape == nil)
+                // the text and its capsule are one label, so the word sits in the middle
+                Button { save() } label: {
+                    Text(saveLabel)
+                        .font(.ui(15, .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(minWidth: 44)
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
+                        .background(Mist.ink, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .opacity(shape == nil ? 0.4 : 1)
+                .disabled(shape == nil)
             }
         }
         .task(id: settings) { await recompute() }
