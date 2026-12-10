@@ -11,6 +11,7 @@ final class SourcePhoto {
     var latitude: Double?
     var longitude: Double?
     var placeName: String?
+    var note: String?                                  // the user's own note
 
     @Relationship(deleteRule: .cascade, inverse: \Glyph.photo)
     var glyphs: [Glyph] = []

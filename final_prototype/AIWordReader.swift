@@ -26,7 +26,7 @@ nonisolated enum AIWordReader {
     // Set it once in the target's Info as a new row "OllamaURL" (String), e.g.
     // "http://Ran-MacBook-Pro.local:11434", so replacing this file never resets it.
     static let ollamaURL = (Bundle.main.object(forInfoDictionaryKey: "OllamaURL") as? String)
-        ?? "http://rannar.local:11434"
+        ?? "http://localhost:11434"
     static let ollamaModel = "gemma3"
 
     // 2. Gemini free tier: get a key at Google AI Studio. Check the current model name there.
@@ -156,13 +156,20 @@ nonisolated enum AIWordReader {
         if let photo, let p = jpegBase64(photo, maxSide: 768) { images.append(p) }
         let styles = LetterTags.styles.map { "\"\($0)\"" }.joined(separator: ", ")
         let makes = LetterTags.makes.map { "\"\($0)\"" }.joined(separator: ", ")
+        let colors = LetterColors.names.map { "\"\($0.name)\"" }.joined(separator: ", ")
         let prompt = """
-        Image 1 is a word cropped from a photo; image 2 (if given) is the whole photo. \
-        Describe the lettering of the word in image 1. Answer with JSON only, using exactly these keys: \
-        {"style": one of \(styles), "make": one of \(makes), \
+        Image 1 is lettering cropped from a photo; image 2 (if given) is the whole photo. \
+        Describe the lettering in image 1. Answer with JSON only, using exactly these keys: \
+        {"style": one of \(styles), "make": one of \(makes), "color": one of \(colors), \
         "shop": what kind of place this is in 1-3 lowercase words (e.g. "bagel shop", "pharmacy"), or "unknown"}. \
-        "make" means how the letters were produced: painted by hand, a neon tube, printed on a banner or sticker, \
-        cut or cast metal, carved or engraved, or cut vinyl. If unsure, pick the closest one.
+        "style" is the type family: serif = small feet at the ends of strokes; sans-serif = no feet, plain strokes; \
+        slab-serif = thick, block-shaped feet; script = joined, cursive or brush handwriting; \
+        monospace = typewriter-like, every letter the same width; blackletter = gothic, old-English; \
+        display = decorative or novelty letters that fit none of the others. \
+        "make" is how the letters were produced: painted by hand, a neon tube, printed on a banner, sticker or package, \
+        cut or cast metal, carved or engraved, or cut vinyl. \
+        "color" is the colour of the letters themselves (not the background), as it really is, \
+        ignoring shadows, glare and the colour of the light. If unsure about any key, pick the closest one.
         """
         let start = Date()
         let raw: String?
@@ -264,6 +271,7 @@ nonisolated struct LetterStyle {
     var style: String?   // one of LetterTags.styles
     var make: String?    // one of LetterTags.makes
     var shop: String?    // e.g. "bagel shop"
+    var color: String?   // one of LetterColors.names
 
     /// Reads the JSON answer and keeps only values from the fixed lists.
     static func parse(_ raw: String) -> LetterStyle? {
@@ -287,7 +295,8 @@ nonisolated struct LetterStyle {
 
         let result = LetterStyle(style: pick("style", LetterTags.styles),
                                  make: pick("make", LetterTags.makes),
-                                 shop: shop)
-        return (result.style == nil && result.make == nil && result.shop == nil) ? nil : result
+                                 shop: shop,
+                                 color: pick("color", LetterColors.names.map(\.name)))
+        return (result.style == nil && result.make == nil && result.shop == nil && result.color == nil) ? nil : result
     }
 }

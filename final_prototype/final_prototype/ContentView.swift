@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// Three tabs (Collect, Shelf, Map) with a custom glass tab bar. The app opens on Collect.
+/// Four tabs (Collect, Shelf, Map, Make) with a custom glass tab bar. The app opens on Collect.
 /// The SwiftData container lives here,
 /// so the App file only needs `WindowGroup { ContentView() }`.
 struct ContentView: View {
@@ -19,6 +19,9 @@ struct ContentView: View {
             MapTabView()
                 .opacity(router.tab == .map ? 1 : 0)
                 .allowsHitTesting(router.tab == .map)
+            MakeView()
+                .opacity(router.tab == .make ? 1 : 0)
+                .allowsHitTesting(router.tab == .make)
         }
         .tint(Mist.ink)
         .modifier(ToastOverlay(text: router.toast))

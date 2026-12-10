@@ -62,9 +62,6 @@ struct MapTabView: View {
                             Text("No places yet")
                                 .font(.serif(22))
                                 .foregroundStyle(Mist.ink)
-                            Text("Letters you collect with location on will appear here as pins.")
-                                .font(.system(size: 14))
-                                .foregroundStyle(Mist.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
@@ -83,7 +80,7 @@ struct MapTabView: View {
                     .padding(.top, 4)
             }
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .bottom) { MistTabBar() }
+            .safeAreaInset(edge: .bottom) { MistTabBar(fade: false) }
             .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             .sheet(item: $selectedSpot, onDismiss: {
                 if let id = pendingGlyph {

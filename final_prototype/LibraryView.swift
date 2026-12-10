@@ -6,6 +6,7 @@ import MapKit
 
 enum ShelfMode: String, CaseIterable {
     case letters = "Letters"
+    case colors = "Colors"
     case photos = "Photos"
 }
 
@@ -17,20 +18,32 @@ struct ShelfView: View {
     @State private var path: [Route] = []
     @State private var mode: ShelfMode = .letters
     @State private var filter: String?          // a style tag, nil = all letters
-    @State private var backdrop: UIImage?
+    @State private var selectedColor: String?   // the colour shown on the Colors view
 
     static let alphabet = (65...90).map { String(UnicodeScalar($0)!) }   // "A"..."Z"
 
-    /// Tags that at least one letter has, in a fixed order (how it's made first, then style).
+    /// Tags that at least one letter has: type families first (serif, script…), then how it's made.
     private var availableTags: [String] {
         let present = Set(glyphs.flatMap(\.tags))
-        return (LetterTags.makes + LetterTags.styles).filter { present.contains($0) }
+        return (LetterTags.styles + LetterTags.makes).filter { present.contains($0) }
     }
 
     /// The chosen filter, if it still exists.
     private var activeFilter: String? {
         guard let filter, availableTags.contains(filter) else { return nil }
         return filter
+    }
+
+    /// Colour families that at least one letter has, in display order.
+    private var availableColors: [String] {
+        let present = Set(glyphs.compactMap(\.colorName))
+        return LetterColors.names.map(\.name).filter { present.contains($0) }
+    }
+
+    /// The colour picked on the Colors view (the first one until you pick).
+    private var currentColor: String? {
+        if let selectedColor, availableColors.contains(selectedColor) { return selectedColor }
+        return availableColors.first
     }
 
     private var shown: [Glyph] {
@@ -52,8 +65,7 @@ struct ShelfView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     PageHeader(title: "Shelf",
-                               detail: mode == .letters ? "\(foundCount) of 26 letters"
-                                                        : "\(photos.count) photo\(photos.count == 1 ? "" : "s")")
+                               detail: headerDetail)
                     MistSegmented(selection: $mode, options: ShelfMode.allCases) { $0.rawValue }
 
                     if mode == .letters && !availableTags.isEmpty {
@@ -62,10 +74,12 @@ struct ShelfView: View {
 
                     if glyphs.isEmpty {
                         emptyState
-                    } else if mode == .letters {
-                        lettersGrid
                     } else {
-                        photosGrid
+                        switch mode {
+                        case .letters: lettersGrid
+                        case .colors: colorsView
+                        case .photos: photosGrid
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -73,22 +87,21 @@ struct ShelfView: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
-            .background { MistBackground(photo: backdrop) }
+            .background { MistBackground() }   // same fog as Collect and Make
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) { MistTabBar() }
             .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
         }
-        // the newest photo tints the fog
-        .task(id: photos.first?.persistentModelID) {
-            guard let data = photos.first?.imageData else { backdrop = nil; return }
-            backdrop = await Task.detached(priority: .utility) { PhotoTools.thumbnail(data, maxPixel: 300) }.value
+        .task(id: glyphs.count) {
+            await fillMissingColors()
+            await fillMissingStyles()
         }
         // back from collecting: show the letters grid from the top
-        .onChange(of: router.justCollected) { _, new in
-            if !new.isEmpty {
-                path = []
-                mode = .letters
-            }
+        // sent back here (after collecting or making vectors): Letters · All, from the top
+        .onChange(of: router.shelfReset) { _, _ in
+            path = []
+            mode = .letters
+            filter = nil
         }
     }
 
@@ -104,9 +117,6 @@ struct ShelfView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text("Tap a letter to see every version you found. Faded letters are still out there.")
-                .font(.system(size: 14))
-                .foregroundStyle(Mist.muted)
         }
     }
 
@@ -138,6 +148,102 @@ struct ShelfView: View {
         .buttonStyle(.plain)
     }
 
+    private var headerDetail: String {
+        switch mode {
+        case .letters: return "\(foundCount) of 26 letters"
+        case .colors: return "\(availableColors.count) colour\(availableColors.count == 1 ? "" : "s")"
+        case .photos: return "\(photos.count) photo\(photos.count == 1 ? "" : "s")"
+        }
+    }
+
+    /// Letters the AI hasn't looked at yet (collected offline, or before styles existed) get tagged
+    /// here when it's reachable: one question per word, a few words at a time.
+    private func fillMissingStyles() async {
+        guard AIWordReader.isEnabled, await AIWordReader.isReachable() else { return }
+        let todo = glyphs.filter { $0.styleChecked != true && $0.styleTag == nil }
+        let groups = Dictionary(grouping: todo) { g in
+            "\(g.photo.map { "\($0.persistentModelID.hashValue)" } ?? "none")|\(g.sourceWord ?? g.character)"
+        }
+        for items in groups.values.prefix(12) {
+            guard let first = items.first, let letter = UIImage(data: first.imageData)?.cgImage else { continue }
+            let photoImage = first.photo.flatMap { PhotoTools.thumbnail($0.imageData, maxPixel: 768)?.cgImage }
+            let style = await AIWordReader.describe(word: letter, photo: photoImage)
+            for g in items where g.modelContext != nil && !g.isDeleted {
+                g.styleChecked = true
+                guard let style else { continue }
+                g.styleTag = style.style
+                g.makeTag = style.make
+                g.shopType = style.shop
+                if g.vector == nil, let c = style.color { g.colorName = c }
+            }
+        }
+    }
+
+    /// Letters grouped by colour: pick a colour by name, see every letter in it.
+    private var colorsView: some View {
+        let current = currentColor
+        let items = glyphs.filter { $0.colorName == current }
+            .sorted { $0.character.lowercased() < $1.character.lowercased() }
+        return VStack(alignment: .leading, spacing: 16) {
+            if !availableColors.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(availableColors, id: \.self) { name in
+                            colorChip(name, on: name == current)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
+
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 14) {
+                    ForEach(items) { g in
+                        NavigationLink(value: Route.glyph(g.persistentModelID)) {
+                            GlyphCard(glyph: g, showVector: false, caption: g.character)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    /// "● Red", "● Yellow"… a colour name with a small swatch.
+    private func colorChip(_ name: String, on: Bool) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { selectedColor = name }
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color(hex: LetterColors.swatch(name)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 1))
+                    .frame(width: 10, height: 10)
+                Text(name.capitalized)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(on ? Color.white : Mist.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(on ? Mist.ink : Color.white.opacity(0.5), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(on ? 0 : 0.7), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Letters saved before colours existed get theirs here, a few at a time, in the background.
+    private func fillMissingColors() async {
+        for g in glyphs.filter({ $0.colorName == nil }).prefix(80) {
+            let data = g.imageData
+            let result = await Task.detached(priority: .utility) { () -> (hex: String, name: String)? in
+                guard let cg = UIImage(data: data)?.cgImage, let c = WordSplitter.inkColor(cg) else { return nil }
+                return (LetterColors.hex(r: c.r, g: c.g, b: c.b), LetterColors.name(r: c.r, g: c.g, b: c.b))
+            }.value
+            guard g.modelContext != nil, !g.isDeleted else { continue }
+            g.inkColorHex = result?.hex
+            g.colorName = result?.name ?? ""   // "" = tried, no clear colour
+        }
+    }
+
     private var photosGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             ForEach(photos) { photo in
@@ -158,9 +264,6 @@ struct ShelfView: View {
                 .font(.serif(26))
                 .foregroundStyle(Mist.ink)
                 .padding(.top, 8)
-            Text("Collect letters from a sign, a package or a receipt, and they'll show up here.")
-                .font(.system(size: 15))
-                .foregroundStyle(Mist.muted)
             Button("Collect your first letters") { router.tab = .collect }
                 .buttonStyle(.mist)
                 .padding(.top, 8)
@@ -205,8 +308,8 @@ struct RouteDestination: View {
 
     var body: some View {
         switch route {
-        case .letter(let key, let filter):
-            LetterPageView(shelf: key, filter: filter)
+        case .letter(let key, let filter, let color):
+            LetterPageView(shelf: key, filter: filter, color: color)
         case .glyph(let id):
             if let glyph = modelContext.model(for: id) as? Glyph {
                 GlyphDetailView(glyph: glyph)
@@ -248,16 +351,21 @@ extension View {
 struct LetterPageView: View {
     let shelf: String
     var filter: String? = nil   // only letters with this style tag
+    var color: String? = nil    // only letters of this colour family
 
     @Query(sort: \Glyph.createdAt, order: .reverse) private var glyphs: [Glyph]
     @Environment(\.modelContext) private var modelContext
     @Environment(AppRouter.self) private var router
 
     private var items: [Glyph] {
-        glyphs.filter { $0.shelf == shelf && (filter == nil || $0.tags.contains(filter!)) }
+        glyphs.filter {
+            $0.shelf == shelf && (filter == nil || $0.tags.contains(filter!)) && (color == nil || $0.colorName == color)
+        }
     }
 
-    private var filterNote: String { filter.map { " · \(LetterTags.label($0))" } ?? "" }
+    private var filterNote: String {
+        [filter.map { LetterTags.label($0) }, color?.capitalized].compactMap { $0 }.map { " · \($0)" }.joined()
+    }
 
     var body: some View {
         ScrollView {
@@ -270,9 +378,6 @@ struct LetterPageView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         LetterTile(letter: shelf, glyph: nil)
                             .frame(width: 110)
-                        Text("Look for “\(shelf)” on a sign, a package or a receipt.")
-                            .font(.system(size: 15))
-                            .foregroundStyle(Mist.muted)
                         Button("Collect letters") { router.tab = .collect }
                             .buttonStyle(.mist)
                             .padding(.top, 8)
@@ -310,7 +415,6 @@ struct GlyphDetailView: View {
     enum Look: String, CaseIterable {   // order shown in the switcher
         case letter = "Letter"
         case vector = "Vector"
-        case sign = "Sign"
     }
 
     @State private var look: Look = .letter
@@ -321,7 +425,7 @@ struct GlyphDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    private var looks: [Look] { glyph.photo == nil ? [.letter, .vector] : Look.allCases }
+    private var looks: [Look] { Look.allCases }
     private var fileName: String { "letter-\(glyph.character)" }
 
     var body: some View {
@@ -366,13 +470,17 @@ struct GlyphDetailView: View {
                     }
                 }
 
-                if let photo = glyph.photo, photo.glyphs.count > 1 {
-                    siblings(photo)
+                if let photo = glyph.photo {
+                    fromPhoto(photo)
                 }
 
                 if let lat = glyph.latitude, let lon = glyph.longitude {
                     miniMap(CLLocationCoordinate2D(latitude: lat, longitude: lon))
                 }
+
+                NoteField(placeholder: "Add a note about this letter…",
+                          text: Binding(get: { glyph.note ?? "" },
+                                        set: { glyph.note = $0.isEmpty ? nil : $0 }))
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -425,11 +533,6 @@ struct GlyphDetailView: View {
     @ViewBuilder
     private var hero: some View {
         switch look {
-        case .sign:
-            if let photo = glyph.photo {
-                SignPhotoView(data: photo.imageData, highlight: glyph.box)
-                    .padding(.bottom, 52)   // keep the photo clear of the switcher
-            }
         case .letter:
             GlyphArt(glyph: glyph)
                 .padding(.horizontal, 40)
@@ -463,11 +566,11 @@ struct GlyphDetailView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Other letters cut from the same photo.
-    private func siblings(_ photo: SourcePhoto) -> some View {
+    /// The letters cut from the same photo (this one outlined); See photo opens the original.
+    private func fromPhoto(_ photo: SourcePhoto) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Letters from this photo")
+                Text("From this photo")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Mist.ink)
                 Spacer()
@@ -477,6 +580,14 @@ struct GlyphDetailView: View {
                         .foregroundStyle(Mist.muted)
                 }
             }
+
+            siblingStrip(photo)
+        }
+    }
+
+    /// Other letters cut from the same photo.
+    private func siblingStrip(_ photo: SourcePhoto) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(photo.lettersInOrder) { g in
@@ -541,6 +652,8 @@ struct GlyphDetailView: View {
                 }
                 Button("Remove vector", systemImage: "scribble") {
                     glyph.vector = nil
+                    // back to the colour guessed from the photo
+                    glyph.colorName = glyph.inkColorHex.flatMap { LetterColors.name(hex: $0) }
                     look = .letter
                 }
             }
@@ -603,6 +716,10 @@ struct PhotoDetailView: View {
                         .buttonStyle(.plain)
                     }
                 }
+
+                NoteField(placeholder: "Add a note about this photo…",
+                          text: Binding(get: { photo.note ?? "" },
+                                        set: { photo.note = $0.isEmpty ? nil : $0 }))
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -647,6 +764,28 @@ struct PhotoDetailView: View {
                     try? context.save()
                 }
             }
+        }
+    }
+}
+
+// MARK: - Notes
+
+/// A soft text box for the user's own notes. Saves as you type.
+struct NoteField: View {
+    let placeholder: String
+    @Binding var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Notes")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Mist.ink)
+            TextField(placeholder, text: $text, axis: .vertical)
+                .font(.system(size: 15))
+                .foregroundStyle(Mist.ink)
+                .lineLimit(2...8)
+                .padding(14)
+                .background(Mist.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 }

@@ -4,15 +4,15 @@ import Observation
 
 // MARK: - App navigation
 
-/// Three tabs. Collect comes first, so a new user starts by collecting, not at an empty shelf.
+/// Four tabs. Collect comes first, so a new user starts by collecting, not at an empty shelf.
 enum AppTab: Hashable {
-    case collect, shelf, map
+    case collect, shelf, map, make
 }
 
 /// Pages that can be pushed inside a tab. Shelf and Map use the same pages,
 /// so a letter looks and behaves the same wherever you open it from.
 enum Route: Hashable {
-    case letter(String, filter: String? = nil)   // one letter's page, e.g. "A", optionally only "neon"
+    case letter(String, filter: String? = nil, color: String? = nil)   // one letter's page, optionally only "neon" / "red"
     case glyph(PersistentIdentifier)             // one collected letter
     case photo(PersistentIdentifier)             // one original photo
     case vector(PersistentIdentifier)            // vector editor for one letter
@@ -25,6 +25,7 @@ enum Route: Hashable {
 final class AppRouter {
     var tab: AppTab = .collect
     var justCollected: Set<PersistentIdentifier> = []   // outlined on the Shelf after collecting
+    var shelfReset = 0                            // bumped to send the Shelf back to Letters · All, at the top
     var toast: String?
 
     /// Shows a message for a moment, then hides it.
@@ -38,11 +39,17 @@ final class AppRouter {
 
     /// Done collecting: show the new letters on the Shelf.
     func finishCollecting(_ ids: [PersistentIdentifier]) {
-        tab = .shelf
-        justCollected = Set(ids)
+        showShelf(highlighting: ids)
         if !ids.isEmpty {
             showToast("\(ids.count) letter\(ids.count == 1 ? "" : "s") added to your Shelf")
         }
+    }
+
+    /// Go to the Shelf, Letters · All, from the top, with these letters outlined for a few seconds.
+    func showShelf(highlighting ids: [PersistentIdentifier]) {
+        tab = .shelf
+        shelfReset += 1
+        justCollected = Set(ids)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(6))
             if self.justCollected == Set(ids) { self.justCollected = [] }

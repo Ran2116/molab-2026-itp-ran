@@ -9,8 +9,8 @@ enum Mist {
     static let line = Color(hex: "#1C1B19").opacity(0.22)    // dashed "not found" outline
     static let faint = Color(hex: "#1C1B19").opacity(0.25)   // "not found" letter
     static let tile = Color.white.opacity(0.6)         // letter tiles, rows
-    static let haze = Color(red: 250 / 255, green: 250 / 255, blue: 248 / 255).opacity(0.72)
-    static let blobs = [Color(hex: "#3B4A78"), Color(hex: "#B0484C"), Color(hex: "#2A3346")]
+    static let haze = Color(red: 250 / 255, green: 250 / 255, blue: 248 / 255).opacity(0.5)
+    static let blobs = [Color(hex: "#8FA8E8"), Color(hex: "#F2A7A0"), Color(hex: "#B9C4F0")]   // airy blue, soft rose, periwinkle
 }
 
 extension Font {
@@ -21,7 +21,7 @@ extension Font {
 // MARK: - Background
 
 /// Soft colour fog behind every page. With a photo, the photo itself is blurred into the fog
-/// (like the Mist home screen); without one, three colour blobs are used.
+/// (like the Mist home screen); without one, a smooth wash of the three Mist colours.
 struct MistBackground: View {
     var photo: UIImage? = nil
 
@@ -39,23 +39,67 @@ struct MistBackground: View {
                         .frame(width: w, height: h)
                         .clipped()
                 } else {
-                    ZStack {
-                        Ellipse().fill(Mist.blobs[0])
-                            .frame(width: w * 0.85, height: h * 0.6)
-                            .position(x: w * 0.22, y: h * 0.2)
-                        Ellipse().fill(Mist.blobs[1])
-                            .frame(width: w * 0.77, height: h * 0.62)
-                            .position(x: w * 0.85, y: h * 0.45)
-                        Ellipse().fill(Mist.blobs[2])
-                            .frame(width: w * 0.92, height: h * 0.55)
-                            .position(x: w * 0.3, y: h * 0.84)
-                    }
-                    .blur(radius: 40)
+                    SoftFog(width: w, height: h)
                 }
                 Mist.haze
             }
         }
         .ignoresSafeArea()
+    }
+}
+
+/// One smooth wash of the three Mist colours, with no visible blobs.
+/// iOS 18+: a mesh gradient (colours melt into each other). iOS 17: big overlapping shapes, heavily blurred.
+private struct SoftFog: View {
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            let a = Mist.blobs[0], b = Mist.blobs[1], c = Mist.blobs[2], w = Color.white
+            MeshGradient(width: 3, height: 3, points: [
+                [0, 0], [0.5, 0], [1, 0],
+                [0, 0.5], [0.55, 0.5], [1, 0.5],
+                [0, 1], [0.5, 1], [1, 1]
+            ], colors: [
+                a, w.mix(a, 0.5), w.mix(b, 0.6),
+                w.mix(a, 0.45), w, b,
+                c, w.mix(c, 0.55), w.mix(b, 0.45)
+            ], smoothsColors: true)
+            .blur(radius: 30)
+            .frame(width: width * 1.2, height: height * 1.2)
+            .frame(width: width, height: height)
+            .clipped()
+        } else {
+            ZStack {
+                Color.white
+                Ellipse().fill(Mist.blobs[0])
+                    .frame(width: width * 1.5, height: height * 0.9)
+                    .position(x: width * 0.1, y: height * 0.15)
+                Ellipse().fill(Mist.blobs[1])
+                    .frame(width: width * 1.4, height: height * 0.9)
+                    .position(x: width * 0.95, y: height * 0.5)
+                Ellipse().fill(Mist.blobs[2])
+                    .frame(width: width * 1.6, height: height * 0.8)
+                    .position(x: width * 0.25, y: height * 0.95)
+            }
+            .opacity(0.8)
+            .blur(radius: 110)
+            .frame(width: width, height: height)
+            .clipped()
+        }
+    }
+}
+
+private extension Color {
+    /// This colour blended toward another (0 = this, 1 = other).
+    func mix(_ other: Color, _ t: Double) -> Color {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        UIColor(self).getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        UIColor(other).getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        let k = CGFloat(t)
+        return Color(red: Double(r1 + (r2 - r1) * k), green: Double(g1 + (g2 - g1) * k), blue: Double(b1 + (b2 - b1) * k))
     }
 }
 
@@ -392,9 +436,10 @@ nonisolated enum PhotoTools {
 
 // MARK: - Tab bar
 
-/// Glass capsule with Collect / Shelf / Map.
+/// Glass capsule with Collect / Shelf / Map / Make.
 /// Only the tabs' root pages show it; pages pushed on top don't.
 struct MistTabBar: View {
+    var fade = true   // soften the page behind the bar so scrolled content doesn't clash with it
     @Environment(AppRouter.self) private var router
 
     var body: some View {
@@ -402,10 +447,21 @@ struct MistTabBar: View {
             tab(.collect, "Collect", "camera.viewfinder")
             tab(.shelf, "Shelf", "square.grid.2x2")
             tab(.map, "Map", "mappin.and.ellipse")
+            tab(.make, "Make", "paintbrush.pointed")
         }
         .padding(4)
         .glass(Capsule())
         .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            if fade {
+                LinearGradient(colors: [Mist.paper.opacity(0), Mist.paper.opacity(0.92)],
+                               startPoint: .top, endPoint: .center)
+                    .padding(.top, -24)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func tab(_ t: AppTab, _ title: String, _ icon: String) -> some View {
@@ -417,7 +473,7 @@ struct MistTabBar: View {
                 Text(title).font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(Mist.ink)
-            .frame(width: 92, height: 52)
+            .frame(width: 80, height: 52)
             .background(router.tab == t ? Mist.ink.opacity(0.08) : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
