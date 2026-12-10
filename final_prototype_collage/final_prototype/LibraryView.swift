@@ -422,6 +422,7 @@ struct GlyphDetailView: View {
     enum Look: String, CaseIterable {   // order shown in the switcher
         case letter = "Photo"
         case vector = "Vector"
+        case cutout = "Cutout"   // EXPERIMENT (cutout)
     }
 
     @State private var look: Look = .letter
@@ -433,7 +434,10 @@ struct GlyphDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    private var looks: [Look] { Look.allCases }
+    // EXPERIMENT (cutout): "Cutout" only shows once the letter has a vector
+    private var looks: [Look] {
+        Cutout.isEnabled && glyph.vector != nil ? Look.allCases : [.letter, .vector]
+    }
     private var fileName: String { "letter-\(glyph.character)" }
 
     var body: some View {
@@ -567,10 +571,8 @@ struct GlyphDetailView: View {
         case .vector:
             if glyph.vector != nil {
                 GlyphArt(glyph: glyph, preferVector: true)
-                    .padding(32)
+                    .padding(24)
                     .frame(width: 250, height: 290)
-                    .background(Mist.canvas)
-                    .cutCard(border: 6)
             } else {
                 VStack(spacing: 8) {
                     Doodle("scribble.variable", size: 36)
@@ -581,6 +583,18 @@ struct GlyphDetailView: View {
                 .frame(width: 250, height: 290)
                 .background(Mist.canvas)
                 .cutCard(border: 6)
+            }
+        case .cutout:   // EXPERIMENT (cutout)
+            if let cut = Cutout.image(for: glyph) {
+                Image(uiImage: cut)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(24)
+                    .frame(width: 250, height: 290)
+            } else {
+                GlyphArt(glyph: glyph)
+                    .frame(maxWidth: 260, maxHeight: 290)
+                    .cutCard(border: 6)
             }
         }
     }
@@ -636,6 +650,13 @@ struct GlyphDetailView: View {
                     ShareLink(item: PNGExport(data: vectorPNG, name: fileName),
                               preview: SharePreview("\(fileName).png")) {
                         Label("Export vector (PNG)", systemImage: "photo.artframe")
+                    }
+                }
+                // EXPERIMENT (cutout)
+                if let cutPNG = Cutout.pngData(for: glyph) {
+                    ShareLink(item: PNGExport(data: cutPNG, name: "\(fileName)-cutout"),
+                              preview: SharePreview("\(fileName)-cutout.png")) {
+                        Label("Export cutout (PNG)", systemImage: "scissors")
                     }
                 }
                 Button("Remove vector", systemImage: "scribble") {

@@ -8,12 +8,13 @@ import PhotosUI
 /// What a sticker shows: the photo crop, or the vector letter in its colour.
 enum StickerArt {
     case image(UIImage)
+    case cutout(UIImage)   // EXPERIMENT (cutout): the crop cut along its vector, no border
     case vector(VectorShape, Color)
 
     /// width / height
     var aspect: CGFloat {
         switch self {
-        case .image(let img): return img.size.height > 0 ? img.size.width / img.size.height : 1
+        case .image(let img), .cutout(let img): return img.size.height > 0 ? img.size.width / img.size.height : 1
         case .vector(let shape, _): return shape.height > 0 ? CGFloat(shape.width / shape.height) : 1
         }
     }
@@ -401,8 +402,13 @@ struct MakeView: View {
         let crop = source == .crops
         let art: StickerArt
         if crop {
-            guard let img = UIImage(data: g.imageData) else { return }
-            art = .image(img)
+            // EXPERIMENT (cutout): use the letter cut out along its vector when there is one
+            if let cut = Cutout.image(for: g) {
+                art = .cutout(cut)
+            } else {
+                guard let img = UIImage(data: g.imageData) else { return }
+                art = .image(img)
+            }
         } else {
             guard let v = g.vector, v.shape.width > 0, v.shape.height > 0 else { return }
             art = .vector(v.shape, Color(hex: v.colorHex))
@@ -508,8 +514,11 @@ struct StickerArtView: View {
                 .padding(3)
                 .background(Mist.card)
                 .shadow(color: .black.opacity(0.22), radius: 2.5, y: 1.5)
+        case .cutout(let img):   // EXPERIMENT (cutout): just the letter, transparent around it
+            Image(uiImage: img)
+                .resizable()
         case .vector(let shape, let color):
-            // a die-cut sticker: the letter with an off-white outline
+            // a die-cut sticker: the letter with an off-white outline (no shadow)
             ZStack {
                 VectorLetterShape(shape: shape)
                     .stroke(Mist.card, style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
@@ -517,7 +526,6 @@ struct StickerArtView: View {
                     .fill(color, style: FillStyle(eoFill: true))
             }
             .padding(4)
-            .shadow(color: .black.opacity(0.22), radius: 2.5, y: 1.5)
         }
     }
 }
@@ -699,13 +707,18 @@ struct PanelTile: View {
         Color.clear
             .aspectRatio(0.82, contentMode: .fit)
             .overlay {
-                if crop {
+                if crop, let cut = Cutout.image(for: glyph) {   // EXPERIMENT (cutout)
+                    Image(uiImage: cut)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if crop {
                     GlyphArt(glyph: glyph, fill: true)
                 } else {
                     GlyphArt(glyph: glyph, preferVector: true)
                         .padding(12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Mist.card)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
