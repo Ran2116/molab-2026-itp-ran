@@ -111,7 +111,7 @@ Once letters are relatively reliable, I added:
 ## AI in the project
 
 - **Inside the app:** after Vision reads a photo, a vision model (Gemma 3, running on my own Mac through Ollama) quietly re-reads each word crop and corrects misread words, and tags the lettering style (e.g. serif, script, hand-painted) for the Shelf filters. The phone reaches the Mac over a private Tailscale network. If the Mac can't be reached, the app simply uses Vision's reading, so everything still works offline. The AI stays invisible to the user.
-- **While building:** I used Claude as a coding and design assistant, mainly for debugging, and quick visual mockups to compare layouts before building them.
+- **While building:** I used Claude as a coding and design assistant, mainly for code debugging and quick visual mockups to compare layouts before building them.
 
 ---
 
